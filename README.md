@@ -1,8 +1,7 @@
 # go-hqc
 
-[![Go Tests](https://github.com/shurlinet/go-hqc/actions/workflows/ci.yml/badge.svg)](https://github.com/shurlinet/go-hqc/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/shurlinet/go-hqc.svg)](https://pkg.go.dev/github.com/shurlinet/go-hqc)
-[![Go Report Card](https://goreportcard.com/badge/github.com/shurlinet/go-hqc)](https://goreportcard.com/report/github.com/shurlinet/go-hqc)
+[![Go Tests](https://github.com/katzenpost/go-hqc/actions/workflows/ci.yml/badge.svg)](https://github.com/katzenpost/go-hqc/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/katzenpost/go-hqc.svg)](https://pkg.go.dev/github.com/katzenpost/go-hqc)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Pure Go implementation of **HQC** (Hamming Quasi-Cyclic), a code-based
@@ -10,26 +9,34 @@ Key Encapsulation Mechanism selected by NIST for standardization as a backup
 to ML-KEM (lattice-based). Different cryptographic foundation: if lattice
 assumptions break, HQC remains secure.
 
+**This module implements HQC v5.1.1**: the official reference implementation
+at https://gitlab.com/pqc-hqc/hqc tag v5.1.1 (commit `0b97cb0c`, specification
+v5.1). It matches the reference's Known Answer Tests byte for byte for HQC-1,
+HQC-3 and HQC-5 (all 300 records of `kats/ref/hqc-{1,3,5}/PQCkemKAT_32.rsp`).
+
+This is the [katzenpost](https://github.com/katzenpost) fork of
+[shurlinet/go-hqc](https://github.com/shurlinet/go-hqc), which implements
+HQC v5.0. The fork updates the implementation to v5.1.1 and changes the
+module path to `github.com/katzenpost/go-hqc`. v5.1 changed the wire format
+(see [Changes from v5.0](#changes-from-v50)), so keys and ciphertexts do not
+interoperate with shurlinet/go-hqc or other v5.0 implementations.
+
 NIST [selected HQC](https://csrc.nist.gov/projects/post-quantum-cryptography)
 for standardization (March 2025) as
 [FIPS 207](https://csrc.nist.gov/presentations/2025/fips-207-hqc-kem).
-The formal standard is expected but not yet finalized. The standard adjusts parameter sizes
-(seed 40->32, shared secret 64->32) from the submission. The core cryptographic
-construction (code-based KEM with Fujisaki-Okamoto transform, Reed-Solomon/
-Reed-Muller error correction) is mature (published 2017, 7+ years of
-cryptanalysis). go-hqc tracks the official HQC v5.0.0 reference and will be
-updated when FIPS 207 is published.
+The formal standard is not yet published; the wire format may change again
+when it is.
 
 > **Warning**
 >
 > * This library has not received any formal audit
 > * While we use Go's standard library cryptographic primitives (`crypto/sha3`, `crypto/subtle`), it is up to **you** to evaluate whether they meet your security and integrity requirements
-> * **Pre-FIPS:** implements HQC v5.0.0 specification. API may change with FIPS 207. v0.x API is explicitly unstable
+> * **Pre-FIPS:** implements the HQC v5.1.1 specification/reference. API may change with FIPS 207. v0.x API is explicitly unstable
 
 ## Install
 
 ```
-go get github.com/shurlinet/go-hqc
+go get github.com/katzenpost/go-hqc
 ```
 
 Requires Go 1.26+ (for `crypto/sha3`).
@@ -44,7 +51,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/shurlinet/go-hqc"
+    "github.com/katzenpost/go-hqc"
 )
 
 func main() {
@@ -72,44 +79,76 @@ func main() {
 ## Features
 
 - Pure Go, zero external dependencies (uses `crypto/sha3` from stdlib)
-- Three parameter sets: HQC-128 (Level 1), HQC-192 (Level 3), HQC-256 (Level 5)
+- Three parameter sets: HQC-128 (HQC-1, Level 1), HQC-192 (HQC-3, Level 3), HQC-256 (HQC-5, Level 5)
 - API follows Go `crypto/mlkem` pattern (typed per-param-set keys)
-- Constant-time FO transform using `crypto/subtle`
+- Constant-time decapsulation path (sampling, Reed-Muller and Reed-Solomon decoding, FO comparison)
 - Secret key zeroing via `Destroy()` (all persistent secret material)
-- Deterministic key generation from seed (`NewDecapsulationKey128(seed)`)
+- 32-byte decapsulation keys (v5.1 compressed `dk_kem = seed_kem`); `ParseDecapsulationKey128` re-derives the key pair
 - Deterministic encapsulation for testing (`EncapsulateWithEntropy` / `hqctest` sub-package, mirrors `crypto/mlkem/mlkemtest`)
-- Key consistency validation on parse (`ParseDecapsulationKey128`)
 - Concurrent-safe: `Decapsulate` is safe for concurrent use
-- Specification version check via `Version()`
+- Specification version check via `Version()` (returns `"v5.1.1"`)
 
 ## Size Constants
 
 | Parameter Set | Public Key | Secret Key | Ciphertext | Shared Secret | Seed |
 |--------------|-----------|-----------|------------|--------------|------|
-| HQC-128 | 2,241 | 2,321 | 4,433 | 32 | 32 |
-| HQC-192 | 4,514 | 4,602 | 8,978 | 32 | 32 |
-| HQC-256 | 7,237 | 7,333 | 14,421 | 32 | 32 |
+| HQC-128 | 2,241 | 32 | 4,433 | 32 | 32 |
+| HQC-192 | 4,514 | 32 | 8,978 | 32 | 32 |
+| HQC-256 | 7,237 | 32 | 14,421 | 32 | 32 |
 
-All sizes in bytes.
+All sizes in bytes. The secret (decapsulation) key is the 32-byte seed
+`seed_kem`; `Bytes()` and `Seed()` return the same value.
+
+## Changes from v5.0
+
+The v5.0.0 -> v5.1.1 delta, all of which is implemented here (details and
+reference commits in [UPSTREAM.md](UPSTREAM.md)):
+
+- Weights (omega, omega_e = omega_r): HQC-1 67/76, HQC-3 101/114, HQC-5 132/150
+- GF(2^8) defined by 0x11B with primitive element 3 (was 0x11D, 2); new Reed-Solomon generator polynomials
+- New RM(1,7) generator matrix and decoder bit order
+- Key-generation sampler processes each candidate without secret-dependent branches
+- XOF domain separation: seeds for x/y, h and r1/r2/e are absorbed without a domain byte; the KEM seed is expanded as SHAKE256(seed_kem || k)
+- Decapsulation key compressed to the 32-byte seed (was pk || seed_dk || sigma || seed_kem: 2321/4602/7333 bytes)
+- Reed-Solomon decoder corrects the message part only (Chien search on k positions, batched Forney inversion); the additive FFT is gone
+- v5.1.1 constant-time fixes (masked selects in the sampler, GF multiplication and Reed-Muller peak finding)
+
+### API compatibility
+
+The exported API is unchanged except for these behavioural breaks:
+
+- `SecretKeySize128/192/256` are 32; `DecapsulationKeyNNN.Bytes()` returns the 32-byte seed and `ParseDecapsulationKeyNNN` accepts only that 32-byte form.
+- `ErrKeyMismatch` is never returned (there is no embedded public key left to cross-check) and is marked deprecated.
+- `Version()` returns `"v5.1.1"`.
+- The module path is `github.com/katzenpost/go-hqc`.
 
 ## Security
 
 - **Implicit rejection**: invalid ciphertexts produce a random-looking shared
-  secret derived from sigma (never an error that reveals decryption success/failure)
-- **Constant-time FO comparison**: uses `crypto/subtle.ConstantTimeSelect`
-- **Key zeroing**: `Destroy()` zeroes seedDK, sigma, seedKem, x, y, sk via
+  secret J(H(ek), sigma, c) (never an error that reveals decryption success/failure)
+- **Constant time**: no secret-dependent branches or memory accesses in
+  sampling, encoding/decoding, GF(2^8) or GF(2)[x] arithmetic, or the FO
+  comparison and selection. Verified for amd64 and arm64 by inspecting the
+  compiled code (`go tool objdump`): the only conditional branches are loop
+  bounds, bounds checks and length checks on public values.
+- **Remaining data-dependent timing** (same as the reference): the
+  key-generation sampler draws 24-bit candidates until it has accepted omega
+  distinct positions. Each candidate is processed in constant time, but the
+  number of candidates drawn depends on how many were rejected (out of range,
+  or a duplicate of an earlier position). This runs during key generation
+  and when a decapsulation key is parsed, never in `Decapsulate`, which uses
+  the cached secret vector.
+- **Key zeroing**: `Destroy()` zeroes seed_kem, sigma and y via
   `//go:noinline` zero functions
-- **Parse validation**: `ParseDecapsulationKey` verifies the embedded public key
-  matches seed_dk (catches corruption)
 - **WASM caveat**: constant-time guarantees hold for native targets (amd64,
   arm64). WASM compilation does not provide timing guarantees.
-- **No fault injection countermeasures**: this implementation does not defend
-  against voltage glitch or rowhammer attacks. See the package documentation
-  for details.
+- **No fault injection or power-analysis countermeasures**: see the package
+  documentation for details.
 
 ## Consumer Responsibilities
 
 * **Call `Destroy()` on decapsulation keys** when they are no longer needed. `Destroy()` zeroes secret material. The Go garbage collector does not guarantee timely zeroing of freed memory. Dropping the key reference without calling `Destroy()` leaves secrets in memory until GC collects them.
+* **Keep parsed decapsulation keys** rather than re-parsing the 32-byte key for every decapsulation: parsing re-runs key generation.
 * **Do not reuse ciphertexts.** Each `Encapsulate()` call produces a fresh shared secret and ciphertext. Replaying a ciphertext to a different decapsulation key is not meaningful.
 * **Validate ciphertext source.** The KEM provides implicit rejection (invalid ciphertexts produce random shared secrets), but it does not authenticate the sender. Use the shared secret to key an authenticated channel.
 * **Check `Version()` programmatically** if your application needs to track which HQC specification is in use. The version string will change when FIPS 207 is implemented.
@@ -117,75 +156,43 @@ All sizes in bytes.
 ## Testing
 
 ```sh
-make test              # KAT + property + AI threat + accumulated-100 (~30s total)
-make bench             # benchmarks for all 3 param sets (~15s)
+make test              # KAT + RS vectors + rejection + property + accumulated-100
+make bench             # benchmarks for all 3 param sets
 make fuzz              # 30s fuzz per target, 2 targets (~1 min total)
 make fuzz-long         # 5 min fuzz per target, 2 targets (~10 min total)
-make lint              # go vet + staticcheck (~5s)
+make lint              # go vet + staticcheck
 ```
 
 ### Accumulated verification tiers
 
 Verifies N complete KEM cycles (keygen + encaps + decaps) against SHAKE128
-accumulated hashes generated by v5.0.0 C. One hash proves N cycles byte-correct.
+accumulated hashes generated by the v5.1.1 C reference. One hash proves N
+cycles byte-correct.
 
 ```sh
-make accumulated-100   # 100 iterations   (~10s total, runs in make test)
-make accumulated-1k    # 1,000 iterations (~2 min total)
-make accumulated-10k   # 10,000 iterations (~17 min total)
-make accumulated-100k  # 100,000 iterations (~2.5 hours total, pre-release)
-make accumulated-1m    # 1,000,000 iterations (~28 hours total, auditor)
+make accumulated-100   # 100 iterations (runs in make test)
+make accumulated-1k    # 1,000 iterations
+make accumulated-10k   # 10,000 iterations
+make accumulated-100k  # 100,000 iterations (pre-release)
 ```
-
-Timings on M3 Max. HQC-256 is ~6x slower than HQC-128 (larger polynomials).
-All 3 param sets run sequentially.
 
 Or directly: `GOHQC_ACCUMULATED=10000 go test -run=TestAccumulated -v ./...`
 
 ### Test inventory
 
-| Category | Count | Description |
-|----------|-------|-------------|
-| KAT keygen | 30 | v5.0.0 vectors, byte-for-byte (10 per param set) |
-| KAT encaps | 30 | v5.0.0 vectors with decaps verification (10 per param set) |
-| Round-trip | 3 | Encaps/Decaps agreement per param set |
-| Key serialization | 1 | Bytes/Parse/Seed round-trip (HQC-128) |
-| Edge cases | 4 | Zero ct, modified salt, wrong lengths |
-| Concurrency | 1 | 8-goroutine parallel Decapsulate |
-| Destroy lifecycle | 1 | Post-Destroy errors, double Destroy safety |
-| Slice isolation | 1 | Returned slices independent of internal state |
-| Constant-time | 1 | Valid vs invalid ct path equivalence |
-| Size constants | 1 | Computed from params, anti-tamper |
-| Property: round-trip | 3 | 5 iterations per param set |
-| Property: key serial | 3 | DK + EK round-trip per param set |
-| Property: seed | 3 | Seed round-trip per param set |
-| AI threat defense | 4 | Domain bytes (G/H/I/J/XOF/PRNG), hashG + hashH independent, nMu/rejThreshold formula |
-| Version | 1 | Version() returns expected spec string |
-| Keygen verification | 1 | Re-derive y,x from seed_dk, verify s = x + y*h |
-| Accumulated | 3 | SHAKE128 accumulated hashes vs v5.0.0 C (100-1M tiers) |
-| Benchmarks | 9 | Keygen/Encaps/Decaps per param set |
-| Fuzz | 2 | FuzzDecapsulate128, FuzzKeyRoundTrip128 |
-| Godoc examples | 3 | Basic, serialization, all param sets |
-| hqctest deterministic | 6 | Deterministic encaps reproducibility + size check (all 3 param sets) |
-| **Component tests** | 50 | GF, seedexpander, gf2x, vector, RM, RS, FFT, code |
+| Category | Description |
+|----------|-------------|
+| Official KAT | All 300 records of the v5.1.1 `PQCkemKAT_32.rsp` files (100 per param set), regenerated with NIST's AES-256 CTR DRBG and compared byte for byte (SHA-256 per record and per file); each record also decapsulated |
+| Official RS vectors | 2,400 samples of the reference's `rs.tv` (800 per param set, 8 scenarios up to full corruption): encoding, syndromes, error locator, error positions, decoded message |
+| Implicit rejection | 15 tampered ciphertexts (u, v, salt, bit beyond n, random) checked against the reference's K_bar |
+| Accumulated | SHAKE128 hashes over 10 to 100,000 KEM cycles from the v5.1.1 C reference |
+| Key derivation | Step-by-step re-derivation of sigma, y, x, s from seed_kem for all 3 param sets |
+| Component | GF(2^8) exhaustive vs. schoolbook mod 0x11B, table recomputation, RM generator matrix, RM decoding with 31 errors/copy, RS generator roots and tables, XOF pinned outputs, sampler regression, polynomial multiplication |
+| Property / edge cases | Round-trip, serialization, seed round-trip, zero/modified ciphertexts, wrong lengths, concurrency, Destroy, slice isolation, size constants |
+| Fuzz | FuzzDecapsulate128, FuzzKeyRoundTrip128 |
+| Benchmarks | Keygen/Encaps/Decaps per param set |
 
-## Verification
-
-go-hqc is verified by:
-
-* [KAT vectors](testdata/) - 60 Known Answer Tests (30 keygen + 30 encaps/decaps) across all 3 parameter sets, byte-for-byte match against the official HQC v5.0.0 C reference. Generated using HQC's custom SHAKE256 DRBG ([tools/gen-vectors/](tools/gen-vectors/)).
-* [Accumulated hash anchors](testdata/accumulated.json) - SHA256 hashes over 1M keygen/encaps iterations per parameter set. Go tests verify up to 100K; 1M hashes are reference data for external verifiers.
-* [Property tests](hqc_property_test.go) - 15 round-trip iterations (5 per param set), 3 key serialization round-trips (Bytes/Parse + Seed/New + EK), 3 seed determinism proofs
-* [Fuzz tests](hqc_fuzz_test.go) - 2 targets: `FuzzDecapsulate128` (random ciphertexts, no panics, always 32-byte implicit rejection) and `FuzzKeyRoundTrip128` (random seeds, generate/serialize/parse/decaps agreement with 5 VP1 length assertions)
-* [AI threat defense](hqc_property_test.go) - 4 independent verifications: domain separation bytes (G/H/I/J/XOF/PRNG uniqueness + pinned values), hashG via independent SHA3-512, hashH via independent SHA3-256, nMu/rejectionThreshold formula recomputation for all 3 param sets
-* [Component tests](gf_test.go) - 50 tests across 8 subsystems: GF(2^m) exhaustive 65,536-multiply oracle, seedexpander direct squeeze + pinned regression, karatsuba polynomial multiply, Reed-Muller RM(1,7) all-256-byte round-trip, Reed-Solomon LFSR encode + Berlekamp decode with varying error counts, Gao-Mateer additive FFT root finding, concatenated code round-trip, sampler1/sampler2 weight + determinism + consecutive calls
-* 9 [benchmarks](hqc_property_test.go) - Keygen/Encapsulate/Decapsulate for all 3 parameter sets
-
-```
-make test
-```
-
-Or equivalently: `go test -race -count=1 ./...`
+Test data provenance: [testdata/README.md](testdata/README.md).
 
 ## Examples
 
@@ -205,17 +212,17 @@ None. go-hqc uses only the Go standard library (`crypto/sha3`, `crypto/subtle`,
 
 ## Upstream Tracking
 
-Source: official HQC v5.0.0 (https://gitlab.com/pqc-hqc/hqc/). See [UPSTREAM.md](UPSTREAM.md) for full
-tracking details and FIPS 207 status.
+Source: official HQC v5.1.1 (https://gitlab.com/pqc-hqc/hqc/). See
+[UPSTREAM.md](UPSTREAM.md) for the pinned commit, the v5.0 -> v5.1.1 delta and
+FIPS 207 status.
 
 ## AI Transparency
 
-This library was developed with AI assistance ([Claude](https://claude.ai)).
-All cryptographic decisions were verified against the official v5.0.0 C reference.
-KAT vectors are generated from v5.0.0 harnesses and verified byte-for-byte.
-The test suite includes AI threat defense tests designed to catch both human and
-AI-introduced errors. The AI generated code; the human made every design
-decision, reviewed every line, and owns every bug.
+The original library was developed with AI assistance ([Claude](https://claude.ai))
+by its author, who made every design decision and reviewed every line. The
+v5.1.1 update in this fork was also written with AI assistance and is checked
+against the official v5.1.1 KATs, Reed-Solomon vectors and C-generated
+rejection and accumulated vectors.
 
 ## Acknowledgments
 
@@ -225,33 +232,19 @@ decision, reviewed every line, and owns every bug.
   Blazy, Jurjen Bos, Jean-Christophe Deneuville, Philippe Gaborit, Edoardo
   Persichetti, Jean-Marc Robert, Pascal Veron, Gilles Zemor, and the HQC
   design team for creating the algorithm
-
-## Future: Go Standard Library
-
-When FIPS 207 is finalized, Go will likely add `crypto/hqc` to the standard
-library (as it did with `crypto/mlkem` for ML-KEM). When that happens:
-
-- `crypto/hqc` becomes the official Go implementation
-- go-hqc continues to work as a separate module (no breakage)
-- Migration is an import path change (API follows the same `crypto/mlkem` pattern)
-- go-hqc may still be useful for pre-FIPS deployment or environments pinned to
-  older Go versions
-
-This is the same lifecycle as [`filippo.io/mldsa`](https://pkg.go.dev/filippo.io/mldsa)
-(pre-stdlib ML-DSA used by [go-clatter](https://github.com/shurlinet/go-clatter)),
-which will migrate to `crypto/mldsa` when Go ships it.
+- Satinderjit Singh, author of [shurlinet/go-hqc](https://github.com/shurlinet/go-hqc), from which this fork derives
 
 ## References
 
-- [HQC specification](https://pqc-hqc.org) - official HQC website with the algorithm specification, design rationale, and parameter selection
+- [HQC specification](https://pqc-hqc.org) - official HQC website; the v5.1 specification is at https://pqc-hqc.org/resources.html
 - [NIST Post-Quantum Cryptography](https://csrc.nist.gov/projects/post-quantum-cryptography) - NIST PQC standardization project (HQC selected as backup KEM alongside ML-KEM)
-- [FIPS 207](https://csrc.nist.gov/presentations/2025/fips-207-hqc-kem) - HQC standardization (not yet finalized, expected late 2026 / early 2027)
-- [HQC official](https://gitlab.com/pqc-hqc/hqc/) - official reference implementation (v5.0.0)
-- [PQNoise paper](https://doi.org/10.1145/3548606.3560577) - PQNoise extensions (ACM CCS 2022) that use KEMs like HQC in Noise handshakes (implemented by [go-clatter](https://github.com/shurlinet/go-clatter))
+- [FIPS 207](https://csrc.nist.gov/presentations/2025/fips-207-hqc-kem) - HQC standardization (not yet published)
+- [HQC official](https://gitlab.com/pqc-hqc/hqc/) - official reference implementation (v5.1.1)
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Satinderjit Singh (upstream
+author); the fork keeps the upstream copyright and license.
 
-HQC reference code is public domain (CC0). See
+HQC reference code is public domain. See
 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).

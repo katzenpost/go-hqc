@@ -3,8 +3,8 @@
 
 // Command serialization demonstrates HQC key persistence: serialize a key
 // to bytes, restore it, and verify the restored key produces matching
-// shared secrets. Shows both full-key (Bytes/Parse) and compact-seed
-// (Seed/New) round-trips.
+// shared secrets. In HQC v5.1 the serialized decapsulation key is the
+// 32-byte seed_kem, so Bytes/Parse and Seed/New are the same round-trip.
 package main
 
 import (
@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/shurlinet/go-hqc"
+	"github.com/katzenpost/go-hqc"
 )
 
 func main() {
@@ -23,14 +23,13 @@ func main() {
 	}
 	defer dk.Destroy()
 
-	// --- Full-key serialization (NIST format) ---
+	// --- Decapsulation key serialization ---
 
-	// Serialize the secret key (2321 bytes for HQC-128).
+	// Serialize the decapsulation key: the 32-byte seed_kem (v5.1 dk_kem).
 	skBytes := dk.Bytes()
-	fmt.Printf("Full secret key: %d bytes\n", len(skBytes))
+	fmt.Printf("Decapsulation key: %d bytes\n", len(skBytes))
 
-	// Restore from bytes. Parse validates that the embedded public key
-	// matches the secret key seed (catches corruption).
+	// Restore from bytes. Parsing re-derives the key pair from the seed.
 	dk2, err := hqc.ParseDecapsulationKey128(skBytes)
 	if err != nil {
 		log.Fatal(err)
@@ -43,14 +42,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("Full-key round-trip: %v\n", bytes.Equal(ss1, ss2))
+	fmt.Printf("Key round-trip: %v\n", bytes.Equal(ss1, ss2))
 
-	// --- Compact seed serialization ---
-
-	// The seed (32 bytes for HQC-128) is sufficient to regenerate the
-	// full key deterministically. Smaller than the full 2321-byte key.
+	// Seed returns the same 32 bytes as Bytes.
 	seed := dk.Seed()
-	fmt.Printf("Compact seed: %d bytes (vs %d full)\n", len(seed), len(skBytes))
+	fmt.Printf("Seed equals Bytes: %v\n", bytes.Equal(seed, skBytes))
 
 	dk3, err := hqc.NewDecapsulationKey128(seed)
 	if err != nil {

@@ -1,41 +1,22 @@
 # Test Vectors
 
-All vectors generated from the official HQC v5.0.0 C reference implementation
-(https://gitlab.com/pqc-hqc/hqc/ tag v5.0.0) using harnesses in `tools/gen-vectors/`.
+All vectors come from the official HQC v5.1.1 reference implementation
+(https://gitlab.com/pqc-hqc/hqc, tag v5.1.1, commit `0b97cb0c`).
 
-## KEM Vectors
+| File | Source | Test |
+|------|--------|------|
+| kat/kat.json | SHA-256 of `kats/ref/hqc-{1,3,5}/PQCkemKAT_32.rsp` (whole file and each of the 100 records), made by `tools/kat-hashes` | `TestOfficialKAT` regenerates all 300 records with NIST's AES-256 CTR DRBG and compares |
+| rs/hqc-{1,3,5}.rs.tv.gz | gzip of `kats/rs/hqc-{1,3,5}/rs.tv` (800 samples each, 8 scenarios) | `TestRSOfficialVectors` checks encoding, syndromes, sigma, error positions and decoding |
+| rejection.json | `tools/gen-vectors/v511_vectors.c` linked against the reference: 5 tampered ciphertexts per parameter set and the reference's decapsulation output | `TestRejectionVectors` |
+| accumulated.json | `tools/gen-vectors/v511_vectors.c`: SHAKE128 accumulated hashes over N keygen/encaps/decaps cycles (N = 10 .. 100,000) | `TestAccumulated*` (100 by default, `GOHQC_ACCUMULATED=N`) |
 
-| File | Description | Param Sets |
-|------|-------------|------------|
-| keygen.json | 10 keygen vectors per param set (entropy, pk, sk) | HQC-128/192/256 |
-| encaps.json | 10 encaps vectors per param set (key_entropy, pk, encaps_entropy, ct, ss) | HQC-128/192/256 |
-| accumulated.json | SHAKE128 accumulated hashes at tiers 10/100/1K/10K/100K/1M | HQC-128/192/256 |
-
-## Component Vectors (HQC-128)
-
-| File | Description |
-|------|-------------|
-| intermediates.json | Seedexpander outputs, RS encode, RM encode, code roundtrip |
-| edge_cases.json | GF multiply, RS decode with errors, hash G/H/I/J, implicit rejection |
-| samplers.json | Sampler1 rejection positions, sampler2 Fisher-Yates, fixed-point multiply |
-| missing_vectors.json | Barrett reduce, vect_compare, vect_truncate, SK corruption |
-
-## Verification
-
-- **Forward**: C generates vectors, Go tests match them byte-for-byte (KAT tests).
-- **Reverse**: Go generates output, C verifies it (see `tools/reverse-verify/`).
-- **Accumulated**: Both C and Go produce identical SHAKE128 hashes over N KEM cycles.
-
-## Regeneration
+The full KAT response files (8.4 MB) are not committed. To diff against
+them directly, point `HQC_KAT_DIR` at a checkout of the reference:
 
 ```sh
-cd /tmp/hqc-official
-# Build harness for each param set (P=1,3,5):
-cc -O2 -std=c11 -DHQC_PARAM=P -Icompat \
-  -Isrc/ref/hqc-P -Isrc/ref -Isrc/common/hqc-P -Isrc/common \
-  -Ilib -Ilib/fips202 \
-  /path/to/tools/gen-vectors/harness.c [source files] -o harness_hqcP
-./harness_hqcP > vectors_hqcP.json 2> accumulated_hqcP.txt
+git clone https://gitlab.com/pqc-hqc/hqc /tmp/hqc && git -C /tmp/hqc checkout v5.1.1
+HQC_KAT_DIR=/tmp/hqc go test -run TestOfficialKAT -v
 ```
 
-Then convert to the Go test JSON structure using the conversion script.
+Regeneration of the hash file and of the C-generated vectors is described in
+`tools/gen-vectors/README.md`.

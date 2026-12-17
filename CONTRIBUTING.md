@@ -1,21 +1,25 @@
 # Contributing to go-hqc
 
+This is the katzenpost fork of [shurlinet/go-hqc](https://github.com/shurlinet/go-hqc),
+updated to HQC v5.1.1. Pull requests go to
+[katzenpost/go-hqc](https://github.com/katzenpost/go-hqc).
+
 ## Versioning Policy
 
 go-hqc follows strict [semantic versioning](https://semver.org/).
 
 ### What constitutes each version bump
 
-**PATCH** (v0.1.0 -> v0.1.1):
+**PATCH** (v0.2.0 -> v0.2.1):
 - Bug fixes that do NOT change KEM output (constant-time improvements, doc
   fixes, CI updates, test additions, dependency bumps)
 - The KAT vectors must produce identical output before and after the patch
 
-**MINOR** (v0.1.x -> v0.2.0):
+**MINOR** (v0.2.x -> v0.3.0):
 - Any change that alters KEM output (keygen, encapsulate, or decapsulate
   produces different bytes for the same input)
 - API additions (new functions, new types)
-- Specification version changes (e.g., updating from v5.0.0 to
+- Specification version changes (e.g., v5.0.0 -> v5.1.1, or v5.1.1 ->
   FIPS 207)
 
 **MAJOR** (v0.x -> v1.0.0):
@@ -26,15 +30,18 @@ go-hqc follows strict [semantic versioning](https://semver.org/).
 ### Why this matters
 
 Go's minimum version selection (MVS) resolves transitive dependencies to the
-highest compatible version. If a consumer imports go-hqc v0.1.0 and another
-dependency imports go-hqc v0.1.1, the consumer gets v0.1.1. Strict adherence
+highest compatible version. If a consumer imports go-hqc v0.2.0 and another
+dependency imports go-hqc v0.2.1, the consumer gets v0.2.1. Strict adherence
 to the rules above ensures that PATCH bumps never change cryptographic output.
 
 ## KAT Gate
 
-All KAT vectors (60 total: 10 keygen + 10 encaps per param set, 3
-param sets) must pass byte-for-byte before any commit is merged. This is
-non-negotiable.
+All official HQC v5.1.1 KATs (300 total: 100 per parameter set, from
+kats/ref/hqc-{1,3,5}/PQCkemKAT_32.rsp of the reference) must pass byte for
+byte before any commit is merged (`TestOfficialKAT`). This is
+non-negotiable. The Reed-Solomon vectors (`TestRSOfficialVectors`), the
+implicit-rejection vectors (`TestRejectionVectors`) and the accumulated
+hashes (`TestAccumulated*`) come from the same reference.
 
 ## Testing Requirements
 
@@ -52,4 +59,4 @@ All must pass clean.
 ## Security
 
 If you find a security vulnerability, do NOT open a public issue. Contact the
-maintainer directly.
+maintainers directly.

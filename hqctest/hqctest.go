@@ -17,7 +17,7 @@ package hqctest
 import (
 	"io"
 
-	"github.com/shurlinet/go-hqc"
+	"github.com/katzenpost/go-hqc"
 )
 
 // Encapsulate128 performs deterministic HQC-128 encapsulation using the

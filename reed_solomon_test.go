@@ -1,37 +1,158 @@
 package hqc
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"strings"
 	"testing"
 )
 
-func TestRSEncodeConcreteVector(t *testing.T) {
-	// Verify RS encode of msg=[0x42, 0, ..., 0] matches pre-computed reference.
-	// RS encode uses the same GF(2^8) arithmetic in all HQC spec versions.
+// Official Reed-Solomon test vectors: kats/rs/hqc-{1,3,5}/rs.tv of the HQC
+// v5.1.1 reference, stored gzip-compressed in testdata/rs. Each of the 800
+// samples per parameter set gives message, codeword (its encoding),
+// corrupted, syndromes, sigma, error_positions and decoded, across eight
+// scenarios from clean codewords to full corruption (beyond the correction
+// capacity, where the decoder's exact output is pinned too).
+var rsTVSHA256 = map[string]string{
+	"hqc-1": "745b727bbbd679649346d41e799bd8d07afd9fab1e955c5a4c8371786b41c2a3",
+	"hqc-3": "57b316d844a53d47dcdc9ee6e120cbe30d815bec4ac0aa753d8c10d0dcc81f76",
+	"hqc-5": "c84b656037b87e1d880ddbee6297a06bb23ebcf4a715da738835947c0be07785",
+}
+
+type rsSample struct {
+	scenario string
+	fields   map[string][]byte
+}
+
+func parseHexBytes(s string) ([]byte, error) {
+	return hex.DecodeString(strings.ReplaceAll(s, " ", ""))
+}
+
+func loadRSTV(t *testing.T, name string) []rsSample {
+	t.Helper()
+	f, err := os.Open("testdata/rs/" + name + ".rs.tv.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	if got := hex.EncodeToString(sum[:]); got != rsTVSHA256[name] {
+		t.Fatalf("%s rs.tv SHA-256 = %s, want %s", name, got, rsTVSHA256[name])
+	}
+
+	var samples []rsSample
+	var cur *rsSample
+	scenario := ""
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 1<<16), 1<<20)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		switch {
+		case strings.HasPrefix(line, "# ===== BEGIN SCENARIO: "):
+			scenario = strings.Fields(strings.TrimPrefix(line, "# ===== BEGIN SCENARIO: "))[0]
+		case line == "---":
+			samples = append(samples, rsSample{scenario: scenario, fields: map[string][]byte{}})
+			cur = &samples[len(samples)-1]
+		case cur != nil && strings.Contains(line, " = "):
+			k, v, _ := strings.Cut(line, " = ")
+			b, err := parseHexBytes(v)
+			if err != nil {
+				t.Fatalf("%s: bad hex in %q: %v", name, line, err)
+			}
+			cur.fields[k] = b
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return samples
+}
+
+func lowBytes(v []uint16) []byte {
+	out := make([]byte, len(v))
+	for i, x := range v {
+		out[i] = byte(x)
+	}
+	return out
+}
+
+func TestRSOfficialVectors(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		p      *params
-		wantCW string
-		wantP0 uint8
+		name string
+		p    *params
 	}{
-		{"HQC-128", params128, "711aa6a466e61ca12517af170f070376364f8b208d07895ee31a6a9dd23142000000000000000000000000000000", 0x71},
-		{"HQC-192", params192, "d5a9867e56cfb8820978f407b90b7f75627d7542c4279d44f955ba21781b2955420000000000000000000000000000000000000000000000", 0xd5},
-		{"HQC-256", params256, "bee1be7bfdd98ef52b05db9e5f5dcab2a850379ebf77a707c8b5e7eb5d3faded736fe48623e715ba9fce2a5551b8e7e21e4d8e517b59a9fc048a4200000000000000000000000000000000000000000000000000000000000000", 0xbe},
+		{"hqc-1", params128},
+		{"hqc-3", params192},
+		{"hqc-5", params256},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			msg := make([]uint8, tc.p.k)
-			msg[0] = 0x42
-
-			cdw := make([]uint8, tc.p.n1)
-			rsEncode(tc.p, cdw, msg)
-
-			got := hex.EncodeToString(cdw)
-			if got != tc.wantCW {
-				t.Fatalf("RS encode codeword:\ngot:  %s\nwant: %s", got, tc.wantCW)
+			p := tc.p
+			samples := loadRSTV(t, tc.name)
+			if len(samples) != 800 {
+				t.Fatalf("%d samples, want 800", len(samples))
 			}
+			scenarios := map[string]int{}
+			for n, s := range samples {
+				where := fmt.Sprintf("%s sample %d (%s)", tc.name, n, s.scenario)
+				f := s.fields
+				for _, k := range []string{"message", "codeword", "corrupted", "syndromes", "sigma", "error_positions", "decoded"} {
+					if _, ok := f[k]; !ok {
+						t.Fatalf("%s: missing %s", where, k)
+					}
+				}
+				scenarios[s.scenario]++
 
-			if cdw[0] != tc.wantP0 {
-				t.Fatalf("parity[0] = 0x%02x, want 0x%02x", cdw[0], tc.wantP0)
+				cw := make([]uint8, p.n1)
+				rsEncode(p, cw, f["message"])
+				if !bytes.Equal(cw, f["codeword"]) {
+					t.Fatalf("%s: encode\n got %x\nwant %x", where, cw, f["codeword"])
+				}
+
+				corrupted := f["corrupted"]
+				syn := make([]uint16, 2*p.delta)
+				computeSyndromes(p, syn, corrupted)
+				if !bytes.Equal(lowBytes(syn), f["syndromes"]) {
+					t.Fatalf("%s: syndromes\n got %x\nwant %x", where, lowBytes(syn), f["syndromes"])
+				}
+
+				sigma := make([]uint16, p.delta+1)
+				computeErrorLocatorPolynomial(p, sigma, syn)
+				if !bytes.Equal(lowBytes(sigma), f["sigma"]) {
+					t.Fatalf("%s: sigma\n got %x\nwant %x", where, lowBytes(sigma), f["sigma"])
+				}
+
+				pos := make([]uint8, p.k)
+				computeErrorPositions(p, pos, sigma)
+				if !bytes.Equal(pos, f["error_positions"]) {
+					t.Fatalf("%s: error positions\n got %x\nwant %x", where, pos, f["error_positions"])
+				}
+
+				in := bytes.Clone(corrupted)
+				decoded := make([]uint8, p.k)
+				rsDecode(p, decoded, in)
+				if !bytes.Equal(decoded, f["decoded"]) {
+					t.Fatalf("%s: decoded\n got %x\nwant %x", where, decoded, f["decoded"])
+				}
+				if !bytes.Equal(in, corrupted) {
+					t.Fatalf("%s: rsDecode modified its input", where)
+				}
+			}
+			if len(scenarios) != 8 {
+				t.Fatalf("%d scenarios, want 8: %v", len(scenarios), scenarios)
 			}
 		})
 	}
@@ -51,11 +172,8 @@ func TestRSRoundTrip(t *testing.T) {
 		decoded := make([]uint8, p.k)
 		rsDecode(p, decoded, cdw)
 
-		for i := range msg {
-			if decoded[i] != msg[i] {
-				t.Fatalf("param_n=%d: RS round-trip byte %d: got 0x%02x, want 0x%02x",
-					p.n, i, decoded[i], msg[i])
-			}
+		if !bytes.Equal(decoded, msg) {
+			t.Fatalf("param_n=%d: RS round-trip: got %x, want %x", p.n, decoded, msg)
 		}
 	}
 }
@@ -79,25 +197,45 @@ func TestRSAlphaIjPowRecompute(t *testing.T) {
 		}
 	}
 
-	// Cross-check against known reference values (breaks self-consistency).
-	// HQC-128 row 0: alpha^(1*(j+1)) for j=0..4 = gfExp[1..5] = {2, 4, 8, 16, 32}.
-	refRow0 := []uint16{2, 4, 8, 16, 32}
+	// Cross-check against the reference table (src/ref/hqc-1/reed_solomon.h).
+	// Row 0: alpha^(j+1) with alpha = 3 under 0x11B.
+	refRow0 := []uint16{3, 5, 15, 17, 51}
 	for j, want := range refRow0 {
 		if params128.alphaIjPow[0][j] != want {
 			t.Fatalf("HQC-128 alphaIjPow[0][%d] = %d, reference = %d",
 				j, params128.alphaIjPow[0][j], want)
 		}
 	}
-
-	// HQC-128 row 14 (last for delta=15): period-17 sequence starting with alpha^15=38.
-	if params128.alphaIjPow[14][0] != 38 {
-		t.Fatalf("HQC-128 alphaIjPow[14][0] = %d, reference = 38",
+	// Row 14 (last for delta=15) starts with alpha^15 = 53 and has period 17.
+	if params128.alphaIjPow[14][0] != 53 {
+		t.Fatalf("HQC-128 alphaIjPow[14][0] = %d, reference = 53",
 			params128.alphaIjPow[14][0])
 	}
-	// Entry [14][16] = alpha^(15*17) = alpha^(255) = 1 (period hit).
 	if params128.alphaIjPow[14][16] != 1 {
 		t.Fatalf("HQC-128 alphaIjPow[14][16] = %d, want 1 (period 17)",
 			params128.alphaIjPow[14][16])
+	}
+}
+
+func TestRSEvalAlphaPowReference(t *testing.T) {
+	// Rows 0 and 15 of eval_alpha_pow in src/ref/hqc-1/reed_solomon.h
+	// (beta = alpha^225 and alpha^210).
+	want0 := []uint8{0x36, 0x63, 0xEF, 0xC2, 0x1D, 0x08, 0xAB, 0x35, 0x39, 0x4A, 0xE8, 0x40, 0x2F, 0xB3, 0xD3}
+	want15 := []uint8{0x4A, 0xEF, 0x2F, 0x08, 0x66, 0x39, 0x63, 0x40, 0x1D, 0xD3, 0x35, 0x36, 0xE8, 0xC2, 0xB3}
+	if !bytes.Equal(params128.evalAlphaPow[0], want0) {
+		t.Fatalf("evalAlphaPow[0] = %x, want %x", params128.evalAlphaPow[0], want0)
+	}
+	if !bytes.Equal(params128.evalAlphaPow[15], want15) {
+		t.Fatalf("evalAlphaPow[15] = %x, want %x", params128.evalAlphaPow[15], want15)
+	}
+	// Each beta must be the inverse of alpha^pos for its message position.
+	for _, p := range []*params{params128, params192, params256} {
+		for i := 0; i < int(p.k); i++ {
+			pos := int(p.n1) - int(p.k) + i
+			if gfMul(uint16(p.evalAlphaPow[i][0]), gfExp[pos%paramGFMulOrd]) != 1 {
+				t.Fatalf("param_n=%d: evalAlphaPow[%d][0] is not alpha^-%d", p.n, i, pos)
+			}
+		}
 	}
 }
 
@@ -107,7 +245,6 @@ func TestRSPolyRootVerification(t *testing.T) {
 	for _, p := range []*params{params128, params192, params256} {
 		paramG := int(p.g)
 		for r := 1; r <= int(2*p.delta); r++ {
-			// Evaluate g(alpha^r).
 			val := uint16(0)
 			alphaR := gfExp[r]
 			xpow := uint16(1)
@@ -122,67 +259,8 @@ func TestRSPolyRootVerification(t *testing.T) {
 	}
 }
 
-func TestRSDecodeWithErrors(t *testing.T) {
-	// Introduce up to delta errors and verify RS decode corrects them.
-	// Errors are placed in BOTH parity AND message positions to ensure
-	// the error correction actually runs (not just extracting uncorrupted
-	// systematic bytes).
-	for _, p := range []*params{params128, params192, params256} {
-		msg := make([]uint8, p.k)
-		for i := range msg {
-			msg[i] = uint8(i*37 + 13)
-		}
-
-		cdw := make([]uint8, p.n1)
-		rsEncode(p, cdw, msg)
-
-		// Save the clean codeword for comparison.
-		cleanCdw := make([]uint8, p.n1)
-		copy(cleanCdw, cdw)
-
-		// Introduce delta errors spread across parity AND message positions.
-		nErrors := int(p.delta)
-		paramG := int(p.g)
-		for e := 0; e < nErrors; e++ {
-			// Alternate between parity region and message region.
-			var pos int
-			if e%2 == 0 {
-				pos = e / 2 // parity positions: 0, 1, 2, ...
-			} else {
-				pos = paramG - 1 + e/2 // message positions: G-1, G, G+1, ...
-			}
-			if pos >= int(p.n1) {
-				pos = e // fallback
-			}
-			cdw[pos] ^= uint8(e + 1)
-		}
-
-		decoded := make([]uint8, p.k)
-		rsDecode(p, decoded, cdw)
-
-		// Verify decoded message matches original.
-		for i := range msg {
-			if decoded[i] != msg[i] {
-				t.Fatalf("param_n=%d: RS decode with %d errors, message byte %d: got 0x%02x, want 0x%02x",
-					p.n, nErrors, i, decoded[i], msg[i])
-			}
-		}
-
-		// Verify the corrected codeword matches the original clean codeword.
-		// rsDecode modifies cdw in place via correctErrors. After correction,
-		// cdw must equal the original error-free codeword byte-for-byte.
-		for i := range cleanCdw {
-			if cdw[i] != cleanCdw[i] {
-				t.Fatalf("param_n=%d: corrected codeword byte %d: got 0x%02x, want 0x%02x",
-					p.n, i, cdw[i], cleanCdw[i])
-			}
-		}
-	}
-}
-
 func TestRSDecodeVaryingErrorCounts(t *testing.T) {
-	// Test RS decode with 1, delta/2, and delta errors to exercise
-	// the Forney mask at different deltaRealValue points.
+	// Up to delta errors anywhere in the codeword are corrected.
 	for _, p := range []*params{params128, params192, params256} {
 		for _, nErr := range []int{1, int(p.delta) / 2, int(p.delta)} {
 			msg := make([]uint8, p.k)
@@ -192,8 +270,6 @@ func TestRSDecodeVaryingErrorCounts(t *testing.T) {
 
 			cdw := make([]uint8, p.n1)
 			rsEncode(p, cdw, msg)
-			cleanCdw := make([]uint8, p.n1)
-			copy(cleanCdw, cdw)
 
 			// Place errors at spread-out positions across the codeword.
 			for e := 0; e < nErr; e++ {
@@ -203,51 +279,8 @@ func TestRSDecodeVaryingErrorCounts(t *testing.T) {
 
 			decoded := make([]uint8, p.k)
 			rsDecode(p, decoded, cdw)
-
-			for i := range msg {
-				if decoded[i] != msg[i] {
-					t.Fatalf("param_n=%d nErr=%d: message byte %d: got 0x%02x, want 0x%02x",
-						p.n, nErr, i, decoded[i], msg[i])
-				}
-			}
-			for i := range cleanCdw {
-				if cdw[i] != cleanCdw[i] {
-					t.Fatalf("param_n=%d nErr=%d: codeword byte %d: got 0x%02x, want 0x%02x",
-						p.n, nErr, i, cdw[i], cleanCdw[i])
-				}
-			}
-		}
-	}
-}
-
-func TestFFTDoesNotMutateSigma(t *testing.T) {
-	// Verify that fft() does not modify the input sigma array.
-	// This is critical because rsDecode calls computeRoots (which calls fft)
-	// and then computeZPoly which reads sigma. If fft mutated sigma,
-	// the z polynomial would be computed from corrupted coefficients.
-	for _, p := range []*params{params128, params192, params256} {
-		fSize := 1 << p.fft
-		sigma := make([]uint16, fSize)
-		sigma[0] = 1
-		sigma[1] = 42
-		sigma[2] = 137
-		if int(p.delta) >= 3 {
-			sigma[3] = 200
-		}
-
-		// Save a copy.
-		sigmaBefore := make([]uint16, fSize)
-		copy(sigmaBefore, sigma)
-
-		// Run FFT (which internally calls radix on sigma).
-		w := make([]uint16, 1<<paramM)
-		fft(p, w, sigma, 4)
-
-		// Verify sigma is unchanged.
-		for i := range sigma {
-			if sigma[i] != sigmaBefore[i] {
-				t.Fatalf("param_n=%d: fft mutated sigma[%d]: got %d, was %d",
-					p.n, i, sigma[i], sigmaBefore[i])
+			if !bytes.Equal(decoded, msg) {
+				t.Fatalf("param_n=%d nErr=%d: got %x, want %x", p.n, nErr, decoded, msg)
 			}
 		}
 	}

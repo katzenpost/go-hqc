@@ -3,11 +3,21 @@ Third-Party Licenses
 
 HQC Reference Implementation
 https://gitlab.com/pqc-hqc/hqc/
-Tag: v5.0.0
+Tag: v5.1.1 (commit 0b97cb0c70eed06fe1763eeb9b9ef301574b9e8f)
+(earlier go-hqc releases were derived from tag v5.0.0)
 
-The HQC reference implementation is released under the CC0 1.0 Universal
-public domain dedication. go-hqc is a Go port derived from this reference.
+The HQC reference implementation is released into the public domain
+(v5.1.1 LICENSE: "This software is released into the public domain. You are
+free to use, modify, and distribute this software for any purpose, with or
+without fee, and without any warranty."; v5.0.0 used the CC0 1.0 Universal
+public domain dedication). go-hqc is a Go port derived from this reference.
+The Reed-Solomon test vectors in testdata/rs/ are copies of the reference's
+kats/rs/hqc-*/rs.tv, and testdata/kat/kat.json holds SHA-256 hashes of its
+kats/ref/hqc-*/PQCkemKAT_32.rsp.
 
-To the extent possible under law, the HQC authors have waived all copyright
-and related or neighboring rights to the HQC reference implementation.
-See https://creativecommons.org/publicdomain/zero/1.0/
+NIST PQC KAT random number generator
+The AES-256 CTR DRBG in hqc_kat_test.go reimplements randombytes_init and
+randombytes from NIST's rng.c (shipped as lib/nist-rng/rng.c in the HQC
+reference) so the official KATs can be regenerated. NIST-developed software
+is not subject to copyright protection within the United States; NIST is
+acknowledged as the source.

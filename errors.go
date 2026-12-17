@@ -13,8 +13,11 @@ var (
 	// ErrDestroyed is returned when operating on a key that has been destroyed.
 	ErrDestroyed = errors.New("hqc: key has been destroyed")
 
-	// ErrKeyMismatch is returned when the embedded public key in a secret key
-	// does not match the public key derived from the seed. This indicates
-	// key corruption.
+	// ErrKeyMismatch was returned when the public key embedded in a v5.0
+	// secret key did not match the one derived from its seed.
+	//
+	// Deprecated: since HQC v5.1 the decapsulation key is the 32-byte seed
+	// with nothing embedded to cross-check, so this error is never returned.
+	// It is kept so existing code that compares against it still compiles.
 	ErrKeyMismatch = errors.New("hqc: secret key internal consistency check failed")
 )

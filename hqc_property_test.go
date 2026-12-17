@@ -232,11 +232,11 @@ func TestPropertySeedRoundTripAllParams(t *testing.T) {
 
 // --- AI Threat Defense Tests ---
 
-// TestAIThreatDomainBytesNotSwapped verifies that the four v5.0.0 hash
+// TestAIThreatDomainBytesNotSwapped verifies that the four HQC hash
 // function domain bytes are not transposed. A transposed pair would still
 // produce valid-looking output but break interop with the reference C.
 func TestAIThreatDomainBytesNotSwapped(t *testing.T) {
-	// v5.0.0 symmetric.h: G=0, H=1, I=2, J=3.
+	// v5.1.1 symmetric.h: G=0, H=1, I=2, J=3.
 	if gFctDomain != 0 {
 		t.Fatalf("G domain byte = %d, want 0", gFctDomain)
 	}
@@ -270,7 +270,7 @@ func TestAIThreatHashGIndependent(t *testing.T) {
 	salt := []byte("hqc-test-salt16!")
 
 	// Production path.
-	got := hashG(params128, hEK, m, salt)
+	got := hashG(hEK, m, salt)
 
 	// Independent construction: SHA3-512(hEK || m || salt || 0x00).
 	h := newSHA3_512ForTest()
@@ -330,8 +330,8 @@ func TestAIThreatNMuFormula(t *testing.T) {
 // TestVersion verifies the Version() function returns the expected spec version.
 func TestVersion(t *testing.T) {
 	v := Version()
-	if v != "v5.0.0" {
-		t.Fatalf("Version() = %q, want %q", v, "v5.0.0")
+	if v != "v5.1.1" {
+		t.Fatalf("Version() = %q, want %q", v, "v5.1.1")
 	}
 }
 

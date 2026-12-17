@@ -1,38 +1,34 @@
-# Vector Generation Harnesses
+# Vector Generation
 
-C programs that generate test vectors from the official HQC v5.0.0 reference.
-Each harness links against the v5.0.0 C code and outputs JSON to stdout.
+`v511_vectors.c` links against the official HQC v5.1.1 reference and prints
+the implicit-rejection vectors (stdout, JSON) and the accumulated hashes
+(stderr, one `<tier> <hash>` line per tier) used by the Go tests.
+`../kat-hashes` hashes the reference's own KAT files.
 
-## Harnesses
-
-| File | Output | Description |
-|------|--------|-------------|
-| harness.c | KAT vectors + accumulated hashes | Keygen/encaps vectors, SHAKE128 accumulated hashes at 6 tiers |
-| intermediates.c | Component vectors | Seedexpander, RS encode, RM encode, code roundtrip |
-| edge_cases.c | Edge case vectors | GF multiply, RS decode with errors, hash G/H/I/J, implicit rejection |
-| samplers.c | Sampler vectors | Sampler1 rejection, sampler2 Fisher-Yates, fixed-point multiply |
-| missing_vectors.c | Gap-fill vectors | Barrett reduce, vect_compare, vect_truncate, SK corruption |
-
-## Build
-
-Requires the official HQC v5.0.0 source at `/tmp/hqc-official/`.
+## Build and run
 
 ```sh
-cd /tmp/hqc-official
-# For each param set P=1,3,5 and harness H:
-cc -O2 -std=c11 -DHQC_PARAM=P -Icompat \
-  -Isrc/ref/hqc-P -Isrc/ref -Isrc/common/hqc-P -Isrc/common \
-  -Ilib -Ilib/fips202 \
-  /path/to/tools/gen-vectors/H.c \
-  src/ref/gf.c src/ref/gf2x.c src/ref/hqc.c src/ref/parsing.c \
-  src/ref/reed_muller.c src/ref/reed_solomon.c src/ref/vector.c \
-  src/common/code.c src/common/crypto_memset.c src/common/fft.c \
-  src/common/kem.c src/common/symmetric.c lib/fips202/fips202.c \
-  -o H_hqcP
+git clone https://gitlab.com/pqc-hqc/hqc /tmp/hqc && git -C /tmp/hqc checkout v5.1.1
+R=/tmp/hqc
+for P in 1 3 5; do
+  cc -O2 -std=c11 \
+    -I$R/src/common -I$R/src/common/hqc-$P -I$R/src/ref -I$R/src/ref/hqc-$P -I$R/lib/fips202 \
+    tools/gen-vectors/v511_vectors.c \
+    $R/src/common/code.c $R/src/common/crypto_memset.c $R/src/common/hqc-kem.c $R/src/common/symmetric.c \
+    $R/src/ref/gf.c $R/src/ref/gf2x.c $R/src/ref/hqc.c $R/src/ref/parsing.c \
+    $R/src/ref/reed_muller.c $R/src/ref/reed_solomon.c $R/src/ref/vector.c \
+    $R/lib/fips202/fips202.c -o v511_vectors_hqc$P
+  ./v511_vectors_hqc$P 100000 > rejection_hqc$P.json 2> accumulated_hqc$P.txt
+done
+
+go run tools/kat-hashes/main.go /tmp/hqc > testdata/kat/kat.json
 ```
 
-## ARM/macOS Note
+`testdata/rejection.json` maps `hqc-128`, `hqc-192` and `hqc-256` to the
+three `rejection_hqcP.json` objects; `testdata/accumulated.json` holds the
+hashes from `accumulated_hqcP.txt`. The argument is the highest tier
+(10, 100, 1000, 10000, 100000 or 1000000).
 
-The v5.0.0 ref code includes `<immintrin.h>` in 3 headers but uses zero x86
-intrinsics. An empty stub at `compat/immintrin.h` in the official repo fixes
-the build on ARM.
+The deterministic RNG is SHAKE256(entropy || 0x00), squeezed directly: the
+construction of the reference's `tests/common/randombytes.c` and of the Go
+tests' `KATRNG`.

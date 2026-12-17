@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/shurlinet/go-hqc"
+	"github.com/katzenpost/go-hqc"
 )
 
 // ExampleGenerateKey128 demonstrates basic HQC-128 key exchange:
@@ -45,7 +45,7 @@ func ExampleDecapsulationKey128_Bytes() {
 	}
 	defer dk.Destroy()
 
-	// Serialize the full secret key (2321 bytes for HQC-128).
+	// Serialize the secret key. In HQC v5.1 it is the 32-byte seed_kem.
 	skBytes := dk.Bytes()
 	fmt.Printf("secret key size: %d bytes\n", len(skBytes))
 
@@ -56,7 +56,7 @@ func ExampleDecapsulationKey128_Bytes() {
 	}
 	defer dk2.Destroy()
 
-	// Compact seed (32 bytes for HQC-128) - sufficient to regenerate the full key.
+	// Seed returns the same 32 bytes; NewDecapsulationKey128 re-derives the key.
 	seed := dk.Seed()
 	fmt.Printf("seed size: %d bytes\n", len(seed))
 
@@ -73,7 +73,7 @@ func ExampleDecapsulationKey128_Bytes() {
 	fmt.Printf("public keys match: %v\n", bytes.Equal(pk1, pk2) && bytes.Equal(pk2, pk3))
 	fmt.Printf("public key size: %d bytes\n", len(pk1))
 	// Output:
-	// secret key size: 2321 bytes
+	// secret key size: 32 bytes
 	// seed size: 32 bytes
 	// public keys match: true
 	// public key size: 2241 bytes

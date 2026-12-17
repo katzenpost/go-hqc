@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/shurlinet/go-hqc"
+	"github.com/katzenpost/go-hqc"
 )
 
 func main() {
