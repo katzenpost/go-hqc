@@ -2,35 +2,38 @@ package hqc
 
 import (
 	"bytes"
-	"encoding/hex"
-	"encoding/json"
-	"os"
 	"testing"
 )
+
+// katFirstVector128 returns seed_kem and ct of record 0 of the official
+// HQC-1 v5.1.1 KAT (see hqc_kat_test.go), for seeding fuzz corpora.
+func katFirstVector128() (seedKem, ct []byte) {
+	var entropy [48]byte
+	for i := range entropy {
+		entropy[i] = byte(i)
+	}
+	seed := make([]byte, 48)
+	newNISTDRBG(entropy[:]).Read(seed)
+	rng := newNISTDRBG(seed)
+	seedKem = make([]byte, 32)
+	rng.Read(seedKem)
+	dk, err := NewDecapsulationKey128(seedKem)
+	if err != nil {
+		panic(err)
+	}
+	_, ct = dk.EncapsulationKey().EncapsulateWithEntropy(rng)
+	return seedKem, ct
+}
 
 // FuzzDecapsulate128 feeds random ciphertexts to Decapsulate.
 // The property: Decapsulate must NEVER panic and must ALWAYS return a
 // 32-byte shared secret (implicit rejection via sigma).
 func FuzzDecapsulate128(f *testing.F) {
-	// Seed corpus: one valid ciphertext from KAT vectors.
-	var vf encapsVectorFile
-	data, err := os.ReadFile("testdata/encaps.json")
-	if err != nil {
-		f.Fatalf("read encaps.json: %v", err)
-	}
-	if err := json.Unmarshal(data, &vf); err != nil {
-		f.Fatalf("parse encaps.json: %v", err)
-	}
-	if len(vf.HQC128.Tests) > 0 {
-		ct, err := hex.DecodeString(vf.HQC128.Tests[0].CT)
-		if err != nil {
-			f.Fatalf("hex decode ct: %v", err)
-		}
-		f.Add(ct)
-	}
+	// Seed corpus: one valid ciphertext from the official KAT.
+	_, katCT := katFirstVector128()
+	f.Add(katCT)
 	// Seed: all-zero ciphertext.
 	f.Add(make([]byte, CiphertextSize128))
-
 	// Fixed key for the entire fuzz campaign.
 	dk, err := GenerateKey128()
 	if err != nil {
@@ -60,25 +63,9 @@ func FuzzDecapsulate128(f *testing.F) {
 // FuzzKeyRoundTrip128 verifies that generate -> serialize -> parse -> decaps
 // produces matching shared secrets. Seeds with random 32-byte values.
 func FuzzKeyRoundTrip128(f *testing.F) {
-	// Seed corpus: one KAT entropy truncated to SeedSize128 (32 bytes).
-	var vf keygenVectorFile
-	data, err := os.ReadFile("testdata/keygen.json")
-	if err != nil {
-		f.Fatalf("read keygen.json: %v", err)
-	}
-	if err := json.Unmarshal(data, &vf); err != nil {
-		f.Fatalf("parse keygen.json: %v", err)
-	}
-	if len(vf.HQC128.Tests) > 0 {
-		entropy, err := hex.DecodeString(vf.HQC128.Tests[0].Entropy)
-		if err != nil {
-			f.Fatalf("hex decode entropy: %v", err)
-		}
-		// Use first 32 bytes of entropy as seed_kem.
-		seed := make([]byte, SeedSize128)
-		copy(seed, entropy)
-		f.Add(seed)
-	}
+	// Seed corpus: seed_kem of the first official KAT record.
+	katSeed, _ := katFirstVector128()
+	f.Add(katSeed)
 	// Seed: all-zero.
 	f.Add(make([]byte, SeedSize128))
 
@@ -90,8 +77,8 @@ func FuzzKeyRoundTrip128(f *testing.F) {
 		dk, err := NewDecapsulationKey128(seed)
 		if err != nil {
 			// NewDecapsulationKey128 with a 32-byte seed deterministically
-			// generates a key and runs a consistency check against its own
-			// output. This should never fail. If it does, it's a real bug.
+			// derives a key. This should never fail. If it does, it's a
+			// real bug.
 			t.Fatalf("NewDecapsulationKey128 from 32-byte seed: %v", err)
 		}
 

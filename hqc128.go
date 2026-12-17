@@ -5,10 +5,10 @@ import (
 	"io"
 )
 
-// HQC-128 key and ciphertext sizes.
+// HQC-128 key and ciphertext sizes (HQC v5.1.1, HQC-1).
 const (
 	PublicKeySize128    = 2241 // 32 + ceil(17669/8)
-	SecretKeySize128    = 2321 // 2241 + 32 + 16 + 32
+	SecretKeySize128    = 32   // dk_kem = seed_kem (v5.1 compressed decapsulation key)
 	CiphertextSize128   = 4433 // ceil(17669/8) + ceil(17664/8) + 16
 	SharedSecretSize128 = 32
 	SeedSize128         = 32 // seed_kem (32 bytes)
@@ -35,8 +35,9 @@ func GenerateKey128() (*DecapsulationKey128, error) {
 	return &DecapsulationKey128{dk: dk}, nil
 }
 
-// NewDecapsulationKey128 creates a decapsulation key from a 32-byte seed.
-// The seed is seed_kem (32 bytes).
+// NewDecapsulationKey128 creates a decapsulation key from a 32-byte seed
+// (seed_kem). In HQC v5.1 the seed is the serialized decapsulation key, so
+// this is equivalent to [ParseDecapsulationKey128].
 func NewDecapsulationKey128(seed []byte) (*DecapsulationKey128, error) {
 	dk, err := newDecapsulationKeyFromSeed(params128, seed)
 	if err != nil {
@@ -45,8 +46,8 @@ func NewDecapsulationKey128(seed []byte) (*DecapsulationKey128, error) {
 	return &DecapsulationKey128{dk: dk}, nil
 }
 
-// ParseDecapsulationKey128 parses a 2321-byte secret key.
-// Validates that the embedded public key matches the secret key seed.
+// ParseDecapsulationKey128 parses a 32-byte serialized decapsulation key
+// (dk_kem = seed_kem) and re-derives the key pair from it.
 func ParseDecapsulationKey128(data []byte) (*DecapsulationKey128, error) {
 	if len(data) != SecretKeySize128 {
 		return nil, ErrInvalidKeySize
@@ -86,33 +87,20 @@ func (dk *DecapsulationKey128) EncapsulationKey() *EncapsulationKey128 {
 	return &EncapsulationKey128{ek: dk.dk.ek}
 }
 
-// Bytes returns the 2321-byte secret key (pk || seed_dk || sigma || seed_kem).
+// Bytes returns the 32-byte serialized decapsulation key (dk_kem = seed_kem).
 // Returns nil after [DecapsulationKey128.Destroy].
 func (dk *DecapsulationKey128) Bytes() []byte {
-	dk.dk.mu.RLock()
-	defer dk.dk.mu.RUnlock()
-	if dk.dk.destroyed {
-		return nil
-	}
-	out := make([]byte, len(dk.dk.sk))
-	copy(out, dk.dk.sk)
-	return out
+	return dk.dk.seedBytes()
 }
 
-// Seed returns the 32-byte seed_kem (pk || seed_dk || sigma || seed_kem_seed).
+// Seed returns the 32-byte seed_kem. In HQC v5.1 this is the same value as
+// [DecapsulationKey128.Bytes].
 // Returns nil after [DecapsulationKey128.Destroy].
 func (dk *DecapsulationKey128) Seed() []byte {
-	dk.dk.mu.RLock()
-	defer dk.dk.mu.RUnlock()
-	if dk.dk.destroyed {
-		return nil
-	}
-	out := make([]byte, len(dk.dk.seedKem))
-	copy(out, dk.dk.seedKem)
-	return out
+	return dk.dk.seedBytes()
 }
 
-// Destroy zeroes all secret key material (seedDK, sigma, seedKem, x, y, sk).
+// Destroy zeroes all secret key material (seed_kem, sigma, y).
 // After Destroy, Decapsulate returns [ErrDestroyed] and Bytes/Seed return nil.
 // The corresponding [EncapsulationKey128] remains valid (public data only).
 // Dropping the key reference without calling Destroy leaves secret material
@@ -131,8 +119,9 @@ func (ek *EncapsulationKey128) Bytes() []byte {
 // EncapsulateWithEntropy performs deterministic encapsulation using the
 // provided reader for randomness. For testing and vector generation only.
 //
-// The reader must supply exactly 32 bytes (16 bytes m + 16 bytes salt for
-// HQC-128). Panics if the reader fails, matching
+// The reader must supply exactly 32 bytes: 16 bytes of m, then 16 bytes of
+// salt, each taken with a single read (as the reference's two randombytes
+// calls). Panics if the reader fails, matching
 // [EncapsulationKey128.Encapsulate] behavior.
 //
 // Using a predictable entropy source in production completely defeats the

@@ -64,11 +64,24 @@ func writeSupport(v []uint64, support []uint32, weight uint16, vecNSize64 uint32
 	}
 }
 
+// isLessU32 returns 1 if v1 < v2, 0 otherwise (constant-time).
+// Both values must be below 2^31: v1 - v2 borrows exactly when v1 < v2.
+func isLessU32(v1, v2 uint32) uint32 {
+	return (v1 - v2) >> 31
+}
+
 // sampleFixedWeightKeygen generates a fixed-weight vector using rejection
-// sampling (sampler1). Squeezes 3 bytes per candidate from the XOF, rejects
-// candidates >= rejectionThreshold, Barrett reduces accepted candidates.
-// NOT constant-time (variable-time rejection loop, acceptable for keygen).
-// Used for y and x in keygen.
+// sampling (HQC v5.1.1 vect_sample_fixed_weight1). Squeezes 3 bytes per
+// candidate from the XOF, rejects candidates >= rejectionThreshold and
+// duplicates, Barrett reduces candidates. Used for y and x in keygen.
+//
+// Each candidate is processed without secret-dependent branches or memory
+// accesses: the threshold test and the duplicate scan are folded into an
+// accept bit that is added to the output index, and the candidate is always
+// stored. As in the reference, the number of loop iterations (candidates
+// drawn) is not fixed: it reveals how many candidates were rejected, which
+// is independent of the accepted positions apart from the rare duplicate
+// rejections.
 func sampleFixedWeightKeygen(p *params, se *seedExpander, v []uint64, weight uint16) {
 	for i := range v {
 		v[i] = 0
@@ -77,32 +90,26 @@ func sampleFixedWeightKeygen(p *params, se *seedExpander, v []uint64, weight uin
 	support := make([]uint32, weight)
 	defer ZeroUint32s(support)
 
-	randBytes := make([]byte, 3)
-	defer ZeroBytes(randBytes)
+	var randBytes [3]byte
+	defer ZeroBytes(randBytes[:])
 
-	for i := uint16(0); i < weight; {
-		se.Read(randBytes)
+	for i := uint32(0); i < uint32(weight); {
+		se.Read(randBytes[:])
 		candidate := uint32(randBytes[0]) | uint32(randBytes[1])<<8 | uint32(randBytes[2])<<16
 
-		if candidate >= p.rejectionThreshold {
-			continue
-		}
+		accept := isLessU32(candidate, p.rejectionThreshold)
 		candidate = barrettReduceN(candidate, p.nMu, p.n)
 
-		// Linear scan for duplicates (not constant-time, acceptable for keygen).
-		duplicate := false
-		for j := uint16(0); j < i; j++ {
-			if candidate == support[j] {
-				duplicate = true
-				break
-			}
+		var found uint32
+		for j := uint32(0); j < i; j++ {
+			found |= compareU32(support[j], candidate)
 		}
-		if duplicate {
-			continue
-		}
+		accept &= found ^ 1
 
+		// support[i] is overwritten until a candidate is accepted; i stays
+		// below weight inside the loop, so the store is always in bounds.
 		support[i] = candidate
-		i++
+		i += accept
 	}
 
 	writeSupport(v, support, weight, p.vecNSize64)
@@ -191,7 +198,7 @@ func constantTimeEqualUint64(a, b []uint64, nWords int) int {
 }
 
 // vectTruncate zeros all bits beyond n1n2 in the vector (in-place).
-// Matches v5.0.0 vect_truncate: clears bits [n1n2, vecNSize64*64).
+// Matches the reference vect_truncate: clears bits [n1n2, vecNSize64*64).
 func vectTruncate(p *params, v []uint64) {
 	lastWord := p.n1n2 / 64
 	lastBits := p.n1n2 % 64
@@ -201,20 +208,5 @@ func vectTruncate(p *params, v []uint64) {
 	}
 	for i := lastWord; i < p.vecNSize64; i++ {
 		v[i] = 0
-	}
-}
-
-// vectResize copies a vector truncating or zero-extending to the target size in bits.
-func vectResize(o []uint64, sizeO uint32, v []uint64, sizeV uint32) {
-	if sizeO < sizeV {
-		nWords := int(ceilDiv(sizeO, 64))
-		copy(o[:nWords], v[:nWords])
-		tail := sizeO % 64
-		if tail != 0 {
-			o[nWords-1] &= (1 << tail) - 1
-		}
-	} else {
-		nWords := int(ceilDiv(sizeV, 64))
-		copy(o[:nWords], v[:nWords])
 	}
 }

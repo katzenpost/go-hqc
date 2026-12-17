@@ -54,15 +54,45 @@ func TestGfInverse(t *testing.T) {
 	}
 }
 
+// gfMulSchoolbook multiplies in GF(2^8) mod 0x11B bit by bit (independent
+// reference for gfMul).
+func gfMulSchoolbook(a, b uint16) uint16 {
+	var r uint16
+	for i := 0; i < 8; i++ {
+		if b>>i&1 == 1 {
+			r ^= a << i
+		}
+	}
+	for bit := 14; bit >= 8; bit-- {
+		if r>>bit&1 == 1 {
+			r ^= 0x11B << (bit - 8)
+		}
+	}
+	return r
+}
+
+func TestGfMulMatchesSchoolbook(t *testing.T) {
+	// v5.1 field: x^8 + x^4 + x^3 + x + 1 (0x11B).
+	for a := uint16(0); a < 256; a++ {
+		for b := uint16(0); b < 256; b++ {
+			if got, want := gfMul(a, b), gfMulSchoolbook(a, b); got != want {
+				t.Fatalf("gfMul(%d, %d) = %d, schoolbook mod 0x11B = %d", a, b, got, want)
+			}
+		}
+	}
+}
+
 func TestGfTablesAntiTamper(t *testing.T) {
-	// Recompute gfExp from the primitive polynomial 0x11D independently.
-	// This catches any corruption of the hardcoded tables.
+	// Recompute gfExp independently: successive powers of alpha = 3
+	// (x + 1) modulo 0x11B. This catches any corruption of the hardcoded
+	// tables.
 	var computedExp [258]uint16
 	computedExp[0] = 1
 	for i := 1; i < 258; i++ {
-		v := uint16(computedExp[i-1]) << 1
+		prev := computedExp[i-1]
+		v := prev<<1 ^ prev // prev * (x + 1)
 		if v >= 256 {
-			v ^= 0x11D
+			v ^= 0x11B
 		}
 		computedExp[i] = v
 	}
@@ -71,6 +101,15 @@ func TestGfTablesAntiTamper(t *testing.T) {
 		if gfExp[i] != computedExp[i] {
 			t.Fatalf("gfExp[%d] = %d, computed = %d", i, gfExp[i], computedExp[i])
 		}
+	}
+
+	// alpha = 3 must be primitive: its first 255 powers are distinct.
+	seen := map[uint16]bool{}
+	for i := 0; i < 255; i++ {
+		if seen[gfExp[i]] {
+			t.Fatalf("gfExp[%d] = %d repeats: alpha is not primitive", i, gfExp[i])
+		}
+		seen[gfExp[i]] = true
 	}
 
 	// Verify gfLog is the inverse of gfExp.
@@ -85,12 +124,14 @@ func TestGfTablesAntiTamper(t *testing.T) {
 		t.Fatalf("gfExp[255] = %d, want 1 (multiplicative order)", gfExp[255])
 	}
 
-	// Verify wraparound entries.
-	if gfExp[256] != 2 || gfExp[257] != 4 {
+	// Verify wraparound entries (alpha, alpha^2).
+	if gfExp[256] != 3 || gfExp[257] != 5 {
 		t.Fatalf("gfExp wraparound wrong: [256]=%d [257]=%d", gfExp[256], gfExp[257])
 	}
+	if gfAlpha != 3 || paramGFPoly != 0x11B {
+		t.Fatalf("field constants: alpha=%d poly=%#x, want 3, 0x11B", gfAlpha, paramGFPoly)
+	}
 }
-
 func TestGfInverseViaExpLog(t *testing.T) {
 	// Anti-tamper: verify gfInverse(gfExp[i]) == gfExp[255-i] for all i in [1, 254].
 	for i := 1; i < 255; i++ {

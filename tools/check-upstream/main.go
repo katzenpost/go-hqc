@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	pinnedTag    = "v5.0.0"
-	pinnedCommit = "161cd4fdf6b4a5198cf40b3a1243f9f27f13e03d"
+	pinnedTag    = "v5.1.1"
+	pinnedCommit = "0b97cb0c70eed06fe1763eeb9b9ef301574b9e8f"
 	pinnedBranch = "next-release"
 
 	tagsURL   = "https://gitlab.com/api/v4/projects/pqc-hqc%2Fhqc/repository/tags?per_page=20"

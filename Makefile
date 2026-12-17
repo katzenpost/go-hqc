@@ -1,7 +1,8 @@
 .PHONY: test bench fuzz fuzz-long lint
-.PHONY: accumulated-100 accumulated-1k accumulated-10k accumulated-100k accumulated-1m
+.PHONY: accumulated-100 accumulated-1k accumulated-10k accumulated-100k
 
-# Standard test suite (KAT + property + accumulated-100 + examples).
+# Standard test suite (official KATs + RS vectors + rejection + property +
+# accumulated-100 + examples).
 test:
 	go test -race -count=1 ./...
 
@@ -26,18 +27,16 @@ lint:
 
 # Accumulated hash verification tiers.
 # Each tier verifies N complete KEM cycles (keygen + encaps + decaps) against
-# SHAKE128 accumulated hashes from v5.0.0 C. All 3 param sets run sequentially.
-accumulated-100: # ~10s total (runs in make test)
+# SHAKE128 accumulated hashes from the v5.1.1 C reference. All 3 param sets
+# run sequentially.
+accumulated-100: # runs in make test
 	go test -race -count=1 -run=TestAccumulated ./...
 
-accumulated-1k: # ~2 min total
+accumulated-1k:
 	GOHQC_ACCUMULATED=1000 go test -count=1 -run=TestAccumulated -v ./...
 
-accumulated-10k: # ~17 min total
-	GOHQC_ACCUMULATED=10000 go test -count=1 -run=TestAccumulated -v ./...
+accumulated-10k:
+	GOHQC_ACCUMULATED=10000 go test -count=1 -run=TestAccumulated -v -timeout=1h ./...
 
-accumulated-100k: # ~2.5 hours total (pre-release gate)
-	GOHQC_ACCUMULATED=100000 go test -count=1 -run=TestAccumulated -v -timeout=4h ./...
-
-accumulated-1m: # ~28 hours total (auditor reference verification)
-	GOHQC_ACCUMULATED=1000000 go test -count=1 -run=TestAccumulated -v -timeout=48h ./...
+accumulated-100k: # pre-release gate
+	GOHQC_ACCUMULATED=100000 go test -count=1 -run=TestAccumulated -v -timeout=8h ./...

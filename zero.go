@@ -37,3 +37,12 @@ func ZeroUint16s(s []uint16) {
 		s[i] = 0
 	}
 }
+
+// zeroInt16s zeroes an int16 slice.
+//
+//go:noinline
+func zeroInt16s(s []int16) {
+	for i := range s {
+		s[i] = 0
+	}
+}

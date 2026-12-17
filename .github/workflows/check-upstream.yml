@@ -23,7 +23,7 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
-            const title = 'Upstream HQC has new tags beyond v5.0.0';
+            const title = 'Upstream HQC has new tags beyond v5.1.1';
             const issues = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
               repo: context.repo.repo,

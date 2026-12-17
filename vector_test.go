@@ -135,7 +135,7 @@ func TestConsecutiveKeygenCalls(t *testing.T) {
 }
 
 func TestConsecutiveEncryptCalls(t *testing.T) {
-	// v5.0.0 encrypt sampling order: r2, e, r1 from same XOF.
+	// Encrypt sampling order: r2, e, r1 from the same XOF.
 	// Verify all three are different and have correct weights.
 	p := params128
 	seed := make([]byte, 32)

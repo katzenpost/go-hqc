@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"testing"
 
-	"github.com/shurlinet/go-hqc"
+	"github.com/katzenpost/go-hqc"
 )
 
 // seededReader produces deterministic bytes from a SHA-256 chain.

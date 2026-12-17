@@ -6,7 +6,7 @@ import (
 )
 
 func TestSeedExpanderFoundation(t *testing.T) {
-	// SHAKE256(zeros(32) || 0x01).squeeze(32) - the single most important test.
+	// xof_init: SHAKE256(zeros(32)).squeeze(32), no domain byte (v5.1).
 	// If SHAKE256 output differs from the reference C, nothing else will work.
 	seed := make([]byte, 32)
 	se := newSeedExpander(seed)
@@ -14,15 +14,36 @@ func TestSeedExpanderFoundation(t *testing.T) {
 	out := make([]byte, 32)
 	se.Read(out)
 
-	expected := "d3593e6fc40e08fc4ca6cf6b52a09e576b527af2d50e9b63e6bdbbad3ef37b91"
+	expected := "f5977c8283546a63723bc31d2619124f11db4658643336741df81757d5ad3062"
 	got := hex.EncodeToString(out)
 	if got != expected {
 		t.Fatalf("seedexpander foundation FAILED\ngot:  %s\nwant: %s", got, expected)
 	}
 }
 
+func TestSeedExpanderKEMDomain(t *testing.T) {
+	// xof_init_dom_sep with the HQC-1 domain k = 16:
+	// SHAKE256(zeros(32) || 0x10).squeeze(32).
+	se := newSeedExpanderDomain(make([]byte, 32), uint8(params128.k))
+	out := make([]byte, 32)
+	se.Read(out)
+	expected := "59b1dec0f002e49bfeed953f5ed9b14e8b50e9b53b9c996df84458153f089c38"
+	if got := hex.EncodeToString(out); got != expected {
+		t.Fatalf("KEM XOF (domain k=16) FAILED\ngot:  %s\nwant: %s", got, expected)
+	}
+	// The KEM domain is the RS dimension k of each parameter set.
+	for _, tc := range []struct {
+		p    *params
+		want uint16
+	}{{params128, 16}, {params192, 24}, {params256, 32}} {
+		if tc.p.k != tc.want {
+			t.Fatalf("param_n=%d: k = %d, want %d", tc.p.n, tc.p.k, tc.want)
+		}
+	}
+}
+
 func TestSeedExpanderSplitReads(t *testing.T) {
-	// v5.0.0 has no 8-byte alignment. Split reads MUST produce the same
+	// No 8-byte alignment (since v5.0 next-release). Split reads MUST produce the same
 	// stream as a single large read (direct SHAKE256 squeeze).
 	seed := make([]byte, 32)
 
@@ -90,19 +111,12 @@ func TestSeedExpanderRelease(t *testing.T) {
 	se.Read(out)
 }
 
-func TestSeedExpanderDomainByte(t *testing.T) {
-	// Anti-tamper: the seedexpander domain byte must be exactly 0x01 (v5.0.0).
-	if seedExpanderDomain != 0x01 {
-		t.Fatalf("seedExpanderDomain = 0x%02x, want 0x01", seedExpanderDomain)
-	}
-}
-
 func TestSeedExpanderSampler1Regression(t *testing.T) {
-	// Pin the first sampler1 candidate from seedexpander(zeros(32)).
-	// SHAKE256(zeros(32) || 0x01).squeeze(3) = [0xd3, 0x59, 0x3e].
-	// LE 24-bit candidate = 0x3e59d3 = 4086227.
-	// Barrett reduce: floor(4086227 * 243079 / 2^32) = 231, 4086227 - 231*17669 = 4688.
-	// If this value changes, the seedexpander domain, seed size, or Barrett
+	// Pin the first sampler1 candidate from xof_init(zeros(32)).
+	// SHAKE256(zeros(32)).squeeze(3) = [0xf5, 0x97, 0x7c].
+	// LE 24-bit candidate = 0x7c97f5 = 8165365 (< rejection threshold).
+	// Barrett reduce: floor(8165365 * 243079 / 2^32) = 462, 8165365 - 462*17669 = 2287.
+	// If this value changes, the XOF initialization, seed size, or Barrett
 	// formula has been altered.
 	p := params128
 	seed := make([]byte, 32)
@@ -113,12 +127,12 @@ func TestSeedExpanderSampler1Regression(t *testing.T) {
 	se.Release()
 
 	candidate := uint32(raw[0]) | uint32(raw[1])<<8 | uint32(raw[2])<<16
-	if candidate != 4086227 {
-		t.Fatalf("candidate = %d, want 4086227", candidate)
+	if candidate != 8165365 {
+		t.Fatalf("candidate = %d, want 8165365", candidate)
 	}
 
 	reduced := barrettReduceN(candidate, p.nMu, p.n)
-	if reduced != 4688 {
-		t.Fatalf("Barrett reduced = %d, want 4688", reduced)
+	if reduced != 2287 {
+		t.Fatalf("Barrett reduced = %d, want 2287", reduced)
 	}
 }

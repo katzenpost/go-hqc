@@ -9,43 +9,9 @@ import (
 	"testing"
 )
 
-// --- KAT vector structures ---
-
-type keygenVectorFile struct {
-	HQC128 keygenParamSet `json:"hqc-128"`
-	HQC192 keygenParamSet `json:"hqc-192"`
-	HQC256 keygenParamSet `json:"hqc-256"`
-}
-
-type keygenParamSet struct {
-	Tests []keygenTest `json:"tests"`
-}
-
-type keygenTest struct {
-	TcID    int    `json:"tcId"`
-	Entropy string `json:"entropy"`
-	PK      string `json:"pk"`
-	SK      string `json:"sk"`
-}
-
-type encapsVectorFile struct {
-	HQC128 encapsParamSet `json:"hqc-128"`
-	HQC192 encapsParamSet `json:"hqc-192"`
-	HQC256 encapsParamSet `json:"hqc-256"`
-}
-
-type encapsParamSet struct {
-	KeyEntropy string       `json:"key_entropy"`
-	PK         string       `json:"pk"`
-	Tests      []encapsTest `json:"tests"`
-}
-
-type encapsTest struct {
-	TcID           int    `json:"tcId"`
-	EncapsEntropy  string `json:"encaps_entropy"`
-	CT             string `json:"ct"`
-	SS             string `json:"ss"`
-}
+// Byte-for-byte conformance with the official HQC v5.1.1 KATs is checked by
+// TestOfficialKAT (hqc_kat_test.go); implicit rejection by
+// TestRejectionVectors (hqc_rejection_test.go).
 
 // --- Helper ---
 
@@ -66,193 +32,6 @@ func loadJSON(t *testing.T, path string, v interface{}) {
 	}
 	if err := json.Unmarshal(data, v); err != nil {
 		t.Fatalf("parse %s: %v", path, err)
-	}
-}
-
-// --- KAT Keygen Tests (GATE) ---
-
-func TestKATKeygen128(t *testing.T) {
-	var vf keygenVectorFile
-	loadJSON(t, "testdata/keygen.json", &vf)
-	testKATKeygen(t, "HQC-128", vf.HQC128.Tests, func(r *KATRNG) (pkBytes, skBytes []byte, err error) {
-		dk, err := GenerateKeyForTest128(r)
-		if err != nil {
-			return nil, nil, err
-		}
-		return dk.EncapsulationKey().Bytes(), dk.Bytes(), nil
-	})
-}
-
-func TestKATKeygen192(t *testing.T) {
-	var vf keygenVectorFile
-	loadJSON(t, "testdata/keygen.json", &vf)
-	testKATKeygen(t, "HQC-192", vf.HQC192.Tests, func(r *KATRNG) (pkBytes, skBytes []byte, err error) {
-		dk, err := GenerateKeyForTest192(r)
-		if err != nil {
-			return nil, nil, err
-		}
-		return dk.EncapsulationKey().Bytes(), dk.Bytes(), nil
-	})
-}
-
-func TestKATKeygen256(t *testing.T) {
-	var vf keygenVectorFile
-	loadJSON(t, "testdata/keygen.json", &vf)
-	testKATKeygen(t, "HQC-256", vf.HQC256.Tests, func(r *KATRNG) (pkBytes, skBytes []byte, err error) {
-		dk, err := GenerateKeyForTest256(r)
-		if err != nil {
-			return nil, nil, err
-		}
-		return dk.EncapsulationKey().Bytes(), dk.Bytes(), nil
-	})
-}
-
-func testKATKeygen(t *testing.T, name string, tests []keygenTest,
-	gen func(*KATRNG) ([]byte, []byte, error)) {
-	t.Helper()
-	for _, tc := range tests {
-		entropy := mustDecodeHex(t, tc.Entropy)
-		wantPK := mustDecodeHex(t, tc.PK)
-		wantSK := mustDecodeHex(t, tc.SK)
-
-		rng := NewKATRNG(entropy)
-		gotPK, gotSK, err := gen(rng)
-		if err != nil {
-			t.Fatalf("%s tc%d: keygen error: %v", name, tc.TcID, err)
-		}
-
-		if !bytes.Equal(gotPK, wantPK) {
-			t.Fatalf("%s tc%d: pk mismatch\ngot:  %s\nwant: %s",
-				name, tc.TcID, hex.EncodeToString(gotPK[:32]), hex.EncodeToString(wantPK[:32]))
-		}
-		if !bytes.Equal(gotSK, wantSK) {
-			t.Fatalf("%s tc%d: sk mismatch\ngot:  %s\nwant: %s",
-				name, tc.TcID, hex.EncodeToString(gotSK[:32]), hex.EncodeToString(wantSK[:32]))
-		}
-	}
-}
-
-// --- KAT Encaps Tests (GATE) ---
-
-func TestKATEncaps128(t *testing.T) {
-	var vf encapsVectorFile
-	loadJSON(t, "testdata/encaps.json", &vf)
-	testKATEncaps(t, "HQC-128", vf.HQC128, func(pk []byte) (*EncapsulationKey128, error) {
-		return ParseEncapsulationKey128(pk)
-	}, func(ek *EncapsulationKey128, r *KATRNG) ([]byte, []byte) {
-		return EncapsulateForTest128(ek, r)
-	}, func(sk []byte) (*DecapsulationKey128, error) {
-		return ParseDecapsulationKey128(sk)
-	}, func(dk *DecapsulationKey128, ct []byte) ([]byte, error) {
-		return dk.Decapsulate(ct)
-	})
-}
-
-func TestKATEncaps192(t *testing.T) {
-	var vf encapsVectorFile
-	loadJSON(t, "testdata/encaps.json", &vf)
-	testKATEncaps(t, "HQC-192", vf.HQC192, func(pk []byte) (*EncapsulationKey192, error) {
-		return ParseEncapsulationKey192(pk)
-	}, func(ek *EncapsulationKey192, r *KATRNG) ([]byte, []byte) {
-		return EncapsulateForTest192(ek, r)
-	}, func(sk []byte) (*DecapsulationKey192, error) {
-		return ParseDecapsulationKey192(sk)
-	}, func(dk *DecapsulationKey192, ct []byte) ([]byte, error) {
-		return dk.Decapsulate(ct)
-	})
-}
-
-func TestKATEncaps256(t *testing.T) {
-	var vf encapsVectorFile
-	loadJSON(t, "testdata/encaps.json", &vf)
-	testKATEncaps(t, "HQC-256", vf.HQC256, func(pk []byte) (*EncapsulationKey256, error) {
-		return ParseEncapsulationKey256(pk)
-	}, func(ek *EncapsulationKey256, r *KATRNG) ([]byte, []byte) {
-		return EncapsulateForTest256(ek, r)
-	}, func(sk []byte) (*DecapsulationKey256, error) {
-		return ParseDecapsulationKey256(sk)
-	}, func(dk *DecapsulationKey256, ct []byte) ([]byte, error) {
-		return dk.Decapsulate(ct)
-	})
-}
-
-func testKATEncaps[EK any, DK any](t *testing.T, name string, ps encapsParamSet,
-	parseEK func([]byte) (EK, error),
-	encaps func(EK, *KATRNG) ([]byte, []byte),
-	parseDK func([]byte) (DK, error),
-	decaps func(DK, []byte) ([]byte, error)) {
-	t.Helper()
-
-	// Load the fixed keypair for this param set.
-	keyEntropy := mustDecodeHex(t, ps.KeyEntropy)
-	keyRNG := NewKATRNG(keyEntropy)
-
-	var pkBytes, skBytes []byte
-	switch name {
-	case "HQC-128":
-		dk, err := GenerateKeyForTest128(keyRNG)
-		if err != nil {
-			t.Fatalf("keygen: %v", err)
-		}
-		pkBytes = dk.EncapsulationKey().Bytes()
-		skBytes = dk.Bytes()
-	case "HQC-192":
-		dk, err := GenerateKeyForTest192(keyRNG)
-		if err != nil {
-			t.Fatalf("keygen: %v", err)
-		}
-		pkBytes = dk.EncapsulationKey().Bytes()
-		skBytes = dk.Bytes()
-	case "HQC-256":
-		dk, err := GenerateKeyForTest256(keyRNG)
-		if err != nil {
-			t.Fatalf("keygen: %v", err)
-		}
-		pkBytes = dk.EncapsulationKey().Bytes()
-		skBytes = dk.Bytes()
-	}
-
-	// Verify our pk matches the vector file's pk.
-	wantPK := mustDecodeHex(t, ps.PK)
-	if !bytes.Equal(pkBytes, wantPK) {
-		t.Fatalf("%s: keypair pk mismatch", name)
-	}
-
-	ek, err := parseEK(pkBytes)
-	if err != nil {
-		t.Fatalf("%s: parse ek: %v", name, err)
-	}
-	dk, err := parseDK(skBytes)
-	if err != nil {
-		t.Fatalf("%s: parse dk: %v", name, err)
-	}
-
-	for _, tc := range ps.Tests {
-		encEntropy := mustDecodeHex(t, tc.EncapsEntropy)
-		wantCT := mustDecodeHex(t, tc.CT)
-		wantSS := mustDecodeHex(t, tc.SS)
-
-		encRNG := NewKATRNG(encEntropy)
-		gotSSEnc, gotCT := encaps(ek, encRNG)
-
-		if !bytes.Equal(gotCT, wantCT) {
-			t.Fatalf("%s tc%d: ct mismatch\ngot:  %s\nwant: %s",
-				name, tc.TcID, hex.EncodeToString(gotCT[:32]), hex.EncodeToString(wantCT[:32]))
-		}
-		if !bytes.Equal(gotSSEnc, wantSS) {
-			t.Fatalf("%s tc%d: ss_enc mismatch\ngot:  %s\nwant: %s",
-				name, tc.TcID, hex.EncodeToString(gotSSEnc), hex.EncodeToString(wantSS))
-		}
-
-		// Decapsulate and verify shared secret matches.
-		gotSSDec, err := decaps(dk, gotCT)
-		if err != nil {
-			t.Fatalf("%s tc%d: decaps error: %v", name, tc.TcID, err)
-		}
-		if !bytes.Equal(gotSSDec, wantSS) {
-			t.Fatalf("%s tc%d: ss_dec mismatch\ngot:  %s\nwant: %s",
-				name, tc.TcID, hex.EncodeToString(gotSSDec), hex.EncodeToString(wantSS))
-		}
 	}
 }
 
@@ -533,9 +312,6 @@ func TestDomainBytes(t *testing.T) {
 	if jFctDomain != 3 {
 		t.Fatalf("J domain = %d, want 3", jFctDomain)
 	}
-	if seedExpanderDomain != 0x01 {
-		t.Fatalf("XOF domain = 0x%02x, want 0x01", seedExpanderDomain)
-	}
 }
 
 func TestKATRNGDomain(t *testing.T) {
@@ -544,47 +320,82 @@ func TestKATRNGDomain(t *testing.T) {
 	}
 }
 
-// --- Keygen Vector Verification (#19) ---
+// --- Keygen Derivation ---
 
-func TestKeygenVectorsMatch128(t *testing.T) {
-	// Generate from seed, re-derive y and x from seed_dk, verify they match
-	// the vectors that were used to compute the public key s = x + y*h.
-	dk, _ := GenerateKey128()
-	defer dk.Destroy()
+// TestKeygenDerivation re-derives the key from seed_kem step by step
+// (XOF(seed_kem || k) -> seed_pke, sigma; I(seed_pke) -> seed_dk, seed_ek;
+// y then x from seed_dk) and checks the cached y, sigma, s = x + y*h and the
+// serialized public key, for all three parameter sets.
+func TestKeygenDerivation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		p    *params
+		gen  func([]byte) (*decapsulationKey, error)
+	}{
+		{"HQC-128", params128, func(s []byte) (*decapsulationKey, error) { return newDecapsulationKeyFromSeed(params128, s) }},
+		{"HQC-192", params192, func(s []byte) (*decapsulationKey, error) { return newDecapsulationKeyFromSeed(params192, s) }},
+		{"HQC-256", params256, func(s []byte) (*decapsulationKey, error) { return newDecapsulationKeyFromSeed(params256, s) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := tc.p
+			seedKem := bytes.Repeat([]byte{0xA5}, 32)
+			dk, err := tc.gen(seedKem)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dk.destroy()
 
-	// Re-derive y, x from seed_dk (v5.0.0 order: y first, then x).
-	p := params128
-	seedDK := dk.dk.seedDK
-	x := make([]uint64, p.vecNSize64)
-	y := make([]uint64, p.vecNSize64)
-	s := make([]uint64, p.vecNSize64)
+			// XOF(seed_kem || k): seed_pke then sigma (one stream).
+			st := sha3NewSHAKE256ForTest()
+			st.Write(seedKem)
+			st.Write([]byte{byte(p.k)})
+			seedPKE := make([]byte, 32)
+			st.Read(seedPKE)
+			sigma := make([]byte, p.k)
+			st.Read(sigma)
+			if !bytes.Equal(sigma, dk.sigma) {
+				t.Fatal("sigma does not match XOF(seed_kem || k)[32:32+k]")
+			}
 
-	defer func() {
-		ZeroUint64s(x)
-		ZeroUint64s(y)
-		ZeroUint64s(s)
-	}()
+			kp := hashI(seedPKE)
+			x := make([]uint64, p.vecNSize64)
+			y := make([]uint64, p.vecNSize64)
+			s := make([]uint64, p.vecNSize64)
+			se := newSeedExpander(kp[:32])
+			sampleFixedWeightKeygen(p, se, y, p.omega)
+			sampleFixedWeightKeygen(p, se, x, p.omega)
+			se.Release()
 
-	se := newSeedExpander(seedDK)
-	sampleFixedWeightKeygen(p, se, y, p.omega)
-	sampleFixedWeightKeygen(p, se, x, p.omega)
-	se.Release()
+			if constantTimeEqualUint64(y, dk.y, int(p.vecNSize64)) != 1 {
+				t.Fatal("re-derived y does not match cached y")
+			}
+			if w := hammingWeight(x); w != int(p.omega) {
+				t.Fatalf("weight(x) = %d, want %d", w, p.omega)
+			}
+			if w := hammingWeight(y); w != int(p.omega) {
+				t.Fatalf("weight(y) = %d, want %d", w, p.omega)
+			}
 
-	// Verify x and y match the cached values.
-	if constantTimeEqualUint64(x, dk.dk.x, int(p.vecNSize64)) != 1 {
-		t.Fatal("re-derived x does not match cached x")
+			polyMul(p, s, y, dk.ek.h)
+			polyAdd(s, x, s, int(p.vecNSize64))
+			if constantTimeEqualUint64(s, dk.ek.s, int(p.vecNSize64)) != 1 {
+				t.Fatal("recomputed s = x + y*h does not match cached s")
+			}
+			if !bytes.Equal(dk.ek.pk[:32], kp[32:]) {
+				t.Fatal("pk does not start with seed_ek")
+			}
+		})
 	}
-	if constantTimeEqualUint64(y, dk.dk.y, int(p.vecNSize64)) != 1 {
-		t.Fatal("re-derived y does not match cached y")
-	}
+}
 
-	// Verify s = x + y*h.
-	polyMul(p, s, y, dk.dk.ek.h)
-	polyAdd(s, x, s, int(p.vecNSize64))
-
-	if constantTimeEqualUint64(s, dk.dk.ek.s, int(p.vecNSize64)) != 1 {
-		t.Fatal("recomputed s = x + y*h does not match cached s")
+func hammingWeight(v []uint64) int {
+	w := 0
+	for _, x := range v {
+		for ; x != 0; x &= x - 1 {
+			w++
+		}
 	}
+	return w
 }
 
 // --- Constant-Time Verification (#22) ---
@@ -640,27 +451,28 @@ func TestSizeConstants(t *testing.T) {
 		pkSize int
 		skSize int
 		ctSize int
+		want   [3]int // pk, sk, ct from the v5.1.1 hqc-kem.h
 	}{
-		{"HQC-128", params128, PublicKeySize128, SecretKeySize128, CiphertextSize128},
-		{"HQC-192", params192, PublicKeySize192, SecretKeySize192, CiphertextSize192},
-		{"HQC-256", params256, PublicKeySize256, SecretKeySize256, CiphertextSize256},
+		{"HQC-128", params128, PublicKeySize128, SecretKeySize128, CiphertextSize128, [3]int{2241, 32, 4433}},
+		{"HQC-192", params192, PublicKeySize192, SecretKeySize192, CiphertextSize192, [3]int{4514, 32, 8978}},
+		{"HQC-256", params256, PublicKeySize256, SecretKeySize256, CiphertextSize256, [3]int{7237, 32, 14421}},
 	}
 
 	for _, tc := range tests {
 		sl := uint32(tc.p.seedLen)
 		computedPK := int(sl + tc.p.vecNSizeBytes)
-		// v5.0.0 SK layout: pk || seed_dk(32) || sigma(securityBytes) || seed_kem(32)
-		computedSK := computedPK + int(sl) + int(tc.p.securityBytes) + int(sl)
+		// v5.1 dk_kem is seed_kem.
+		computedSK := int(sl)
 		computedCT := int(tc.p.vecNSizeBytes + tc.p.vecN1N2SizeBytes + uint32(tc.p.saltLen))
 
-		if tc.pkSize != computedPK {
-			t.Fatalf("%s: PublicKeySize=%d, computed=%d", tc.name, tc.pkSize, computedPK)
+		if tc.pkSize != computedPK || tc.pkSize != tc.want[0] {
+			t.Fatalf("%s: PublicKeySize=%d, computed=%d, reference=%d", tc.name, tc.pkSize, computedPK, tc.want[0])
 		}
-		if tc.skSize != computedSK {
-			t.Fatalf("%s: SecretKeySize=%d, computed=%d", tc.name, tc.skSize, computedSK)
+		if tc.skSize != computedSK || tc.skSize != tc.want[1] {
+			t.Fatalf("%s: SecretKeySize=%d, computed=%d, reference=%d", tc.name, tc.skSize, computedSK, tc.want[1])
 		}
-		if tc.ctSize != computedCT {
-			t.Fatalf("%s: CiphertextSize=%d, computed=%d", tc.name, tc.ctSize, computedCT)
+		if tc.ctSize != computedCT || tc.ctSize != tc.want[2] {
+			t.Fatalf("%s: CiphertextSize=%d, computed=%d, reference=%d", tc.name, tc.ctSize, computedCT, tc.want[2])
 		}
 	}
 }
